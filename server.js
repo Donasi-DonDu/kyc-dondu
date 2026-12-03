@@ -3,7 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const tf = require('@tensorflow/tfjs');
 require('@tensorflow/tfjs-backend-wasm');
-const faceapi = require('@vladmandic/face-api');
+const faceapi = require('@vladmandic/face-api/dist/face-api.node-wasm.js');
 const { Jimp } = require('jimp');
 const { createWorker } = require('tesseract.js');
 
