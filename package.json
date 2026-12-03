@@ -1,0 +1,21 @@
+{
+  "name": "dondu-kyc-api",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
+    "@vladmandic/face-api": "^1.7.15",
+    "express": "^5.3.0",
+    "jimp": "^2.2.2",
+    "multer": "^2.5.0",
+    "tesseract.js": "^7.0.0"
+  }
+}
