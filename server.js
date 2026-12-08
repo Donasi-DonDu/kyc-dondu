@@ -4,8 +4,8 @@ const express = require("express");
 const multer = require("multer");
 const sharp = require("sharp");
 const { createWorker } = require("tesseract.js");
-require("@tensorflow/tfjs-backend-wasm");
-const faceapi = require("@vladmandic/face-api/dist/face-api.node-wasm.js");
+require("@tensorflow/tfjs-node");
+const faceapi = require("@vladmandic/face-api");
 
 const app = express();
 const upload = multer({
@@ -21,7 +21,7 @@ let modelsReady = false;
 let ocrWorker = null;
 
 async function initEngines() {
-  await faceapi.tf.setBackend("wasm");
+  await faceapi.tf.setBackend("tensorflow");
   await faceapi.tf.ready();
 
   const modelPath = path.join(
@@ -162,9 +162,8 @@ async function extractNikFromKtp(buffer) {
   // Blue channel membuat background biru/cyan e-KTP menjadi putih terang, teks hitam NIK makin kontras
   const fullTargetWidth = 1800;
   const fullPipeline = sharp(rotatedBuffer).resize({ width: fullTargetWidth });
-  const fullEnhanced = await (hasRgb
-    ? fullPipeline.extractChannel("blue")
-    : fullPipeline.grayscale()
+  const fullEnhanced = await (
+    hasRgb ? fullPipeline.extractChannel("blue") : fullPipeline.grayscale()
   )
     .normalize()
     .sharpen()
@@ -177,7 +176,8 @@ async function extractNikFromKtp(buffer) {
 
   // Pass 1: Full KTP (blue channel) + ambil koordinat baris (blocks: true)
   const resFull = await ocrWorker.recognize(fullEnhanced, {}, { blocks: true });
-  if (debugOcr) console.log("[KYC OCR Pass 1 - Full Blue]:\n", resFull.data.text);
+  if (debugOcr)
+    console.log("[KYC OCR Pass 1 - Full Blue]:\n", resFull.data.text);
 
   const nik1 = parseNikFromText(resFull.data.text);
   if (nik1) return nik1;
@@ -191,7 +191,10 @@ async function extractNikFromKtp(buffer) {
     const left = Math.max(0, Math.floor(nikBbox.x0 - padX));
     const top = Math.max(0, Math.floor(nikBbox.y0 - padY));
     // Perluas ke kanan sampai 80% lebar KTP agar tidak terpotong jika hanya label NIK yang terdeteksi
-    const right = Math.min(fullWidth, Math.max(Math.ceil(nikBbox.x1 + padX * 2), Math.floor(fullWidth * 0.8)));
+    const right = Math.min(
+      fullWidth,
+      Math.max(Math.ceil(nikBbox.x1 + padX * 2), Math.floor(fullWidth * 0.8)),
+    );
     const bottom = Math.min(fullHeight, Math.ceil(nikBbox.y1 + padY));
     const cropW = right - left;
     const cropH = bottom - top;
@@ -222,7 +225,8 @@ async function extractNikFromKtp(buffer) {
           tessedit_pageseg_mode: "7",
           tessedit_char_whitelist: "0123456789 ",
         });
-        if (debugOcr) console.log(`[KYC OCR Pass 2 - ${variant.label}]:`, text.trim());
+        if (debugOcr)
+          console.log(`[KYC OCR Pass 2 - ${variant.label}]:`, text.trim());
         const nik = parseNikFromText(text);
         if (nik) return nik;
       }
@@ -230,9 +234,16 @@ async function extractNikFromKtp(buffer) {
   }
 
   // Pass 3: Fallback full KTP + binary threshold (blue channel)
-  const fullThreshold = await sharp(fullEnhanced).threshold(140).png().toBuffer();
+  const fullThreshold = await sharp(fullEnhanced)
+    .threshold(140)
+    .png()
+    .toBuffer();
   const resThreshold = await ocrWorker.recognize(fullThreshold);
-  if (debugOcr) console.log("[KYC OCR Pass 3 - Full Blue Threshold]:\n", resThreshold.data.text);
+  if (debugOcr)
+    console.log(
+      "[KYC OCR Pass 3 - Full Blue Threshold]:\n",
+      resThreshold.data.text,
+    );
 
   return parseNikFromText(resThreshold.data.text);
 }
