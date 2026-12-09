@@ -1,5 +1,9 @@
 {
+<<<<<<< HEAD
   "name": "kyc-dondu",
+=======
+  "name": "dondu-kyc-api",
+>>>>>>> 91f6dcb09482f6356632b49ac8fcad9706105b71
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -9,6 +13,7 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
+<<<<<<< HEAD
   "type": "commonjs",
   "dependencies": {
     "@tensorflow/tfjs-node": "^4.22.0",
@@ -17,6 +22,15 @@
     "express": "^5.3.0",
     "multer": "^2.5.0",
     "sharp": "^0.35.6",
+=======
+  "dependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
+    "@vladmandic/face-api": "^1.7.15",
+    "express": "^5.3.0",
+    "jimp": "^2.2.2",
+    "multer": "^2.5.0",
+>>>>>>> 91f6dcb09482f6356632b49ac8fcad9706105b71
     "tesseract.js": "^7.0.0"
   }
 }
