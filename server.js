@@ -1,4 +1,5 @@
 require("dotenv").config();
+const crypto = require("crypto");
 const path = require("path");
 const express = require("express");
 const multer = require("multer");
@@ -19,6 +20,14 @@ const DISTANCE_THRESHOLD = Number(process.env.KYC_DISTANCE_THRESHOLD || 0.6);
 
 let modelsReady = false;
 let ocrWorker = null;
+let ocrQueue = Promise.resolve();
+
+/** Menjalankan tugas OCR secara berurutan agar setParameters/recognize tidak saling timpa antar-request. */
+function runExclusiveOcr(task) {
+  const next = ocrQueue.then(task, task);
+  ocrQueue = next.catch(() => {});
+  return next;
+}
 
 async function initEngines() {
   await faceapi.tf.setBackend("tensorflow");
@@ -175,82 +184,97 @@ async function extractNikFromKtp(buffer) {
   const fullHeight = fullMeta.height || 1100;
 
   // Pass 1: Full KTP (blue channel) + ambil koordinat baris (blocks: true)
-  const resFull = await ocrWorker.recognize(fullEnhanced, {}, { blocks: true });
-  if (debugOcr)
-    console.log("[KYC OCR Pass 1 - Full Blue]:\n", resFull.data.text);
+  return runExclusiveOcr(async () => {
+    const resFull = await ocrWorker.recognize(fullEnhanced, {}, { blocks: true });
+    if (debugOcr)
+      console.log("[KYC OCR Pass 1 - Full Blue]:\n", resFull.data.text);
 
-  const nik1 = parseNikFromText(resFull.data.text);
-  if (nik1) return nik1;
+    const nik1 = parseNikFromText(resFull.data.text);
+    if (nik1) return nik1;
 
-  // Pass 2: Dynamic crop tepat di baris NIK menggunakan bbox dari Pass 1 + PSM 7 (single line)
-  const nikBbox = findNikLineBbox(resFull.data.blocks);
-  if (nikBbox) {
-    const lineHeight = Math.max(20, nikBbox.y1 - nikBbox.y0);
-    const padY = Math.floor(lineHeight * 0.45);
-    const padX = Math.floor(lineHeight * 0.5);
-    const left = Math.max(0, Math.floor(nikBbox.x0 - padX));
-    const top = Math.max(0, Math.floor(nikBbox.y0 - padY));
-    // Perluas ke kanan sampai 80% lebar KTP agar tidak terpotong jika hanya label NIK yang terdeteksi
-    const right = Math.min(
-      fullWidth,
-      Math.max(Math.ceil(nikBbox.x1 + padX * 2), Math.floor(fullWidth * 0.8)),
-    );
-    const bottom = Math.min(fullHeight, Math.ceil(nikBbox.y1 + padY));
-    const cropW = right - left;
-    const cropH = bottom - top;
+    // Pass 2: Dynamic crop tepat di baris NIK menggunakan bbox dari Pass 1 + PSM 7 (single line)
+    const nikBbox = findNikLineBbox(resFull.data.blocks);
+    if (nikBbox) {
+      const lineHeight = Math.max(20, nikBbox.y1 - nikBbox.y0);
+      const padY = Math.floor(lineHeight * 0.45);
+      const padX = Math.floor(lineHeight * 0.5);
+      const left = Math.max(0, Math.floor(nikBbox.x0 - padX));
+      const top = Math.max(0, Math.floor(nikBbox.y0 - padY));
+      // Perluas ke kanan sampai 80% lebar KTP agar tidak terpotong jika hanya label NIK yang terdeteksi
+      const right = Math.min(
+        fullWidth,
+        Math.max(Math.ceil(nikBbox.x1 + padX * 2), Math.floor(fullWidth * 0.8)),
+      );
+      const bottom = Math.min(fullHeight, Math.ceil(nikBbox.y1 + padY));
+      const cropW = right - left;
+      const cropH = bottom - top;
 
-    if (cropW > 20 && cropH > 10) {
-      const stripBase = await sharp(fullEnhanced)
-        .extract({ left, top, width: cropW, height: cropH })
-        .resize({ height: 140 })
-        .normalize()
-        .sharpen()
-        .png()
-        .toBuffer();
+      if (cropW > 20 && cropH > 10) {
+        const stripBase = await sharp(fullEnhanced)
+          .extract({ left, top, width: cropW, height: cropH })
+          .resize({ height: 140 })
+          .normalize()
+          .sharpen()
+          .png()
+          .toBuffer();
 
-      const stripVariants = [
-        { label: "BBox Blue", buf: stripBase },
-        {
-          label: "BBox Threshold 155",
-          buf: await sharp(stripBase).threshold(155).png().toBuffer(),
-        },
-        {
-          label: "BBox Threshold 125",
-          buf: await sharp(stripBase).threshold(125).png().toBuffer(),
-        },
-      ];
+        const stripVariants = [
+          { label: "BBox Blue", buf: stripBase },
+          {
+            label: "BBox Threshold 155",
+            buf: await sharp(stripBase).threshold(155).png().toBuffer(),
+          },
+          {
+            label: "BBox Threshold 125",
+            buf: await sharp(stripBase).threshold(125).png().toBuffer(),
+          },
+        ];
 
-      for (const variant of stripVariants) {
-        const text = await recognizeWithParams(variant.buf, {
-          tessedit_pageseg_mode: "7",
-          tessedit_char_whitelist: "0123456789 ",
-        });
-        if (debugOcr)
-          console.log(`[KYC OCR Pass 2 - ${variant.label}]:`, text.trim());
-        const nik = parseNikFromText(text);
-        if (nik) return nik;
+        for (const variant of stripVariants) {
+          const text = await recognizeWithParams(variant.buf, {
+            tessedit_pageseg_mode: "7",
+            tessedit_char_whitelist: "0123456789 ",
+          });
+          if (debugOcr)
+            console.log(`[KYC OCR Pass 2 - ${variant.label}]:`, text.trim());
+          const nik = parseNikFromText(text);
+          if (nik) return nik;
+        }
       }
     }
-  }
 
-  // Pass 3: Fallback full KTP + binary threshold (blue channel)
-  const fullThreshold = await sharp(fullEnhanced)
-    .threshold(140)
-    .png()
-    .toBuffer();
-  const resThreshold = await ocrWorker.recognize(fullThreshold);
-  if (debugOcr)
-    console.log(
-      "[KYC OCR Pass 3 - Full Blue Threshold]:\n",
-      resThreshold.data.text,
-    );
+    // Pass 3: Fallback full KTP + binary threshold (blue channel)
+    const fullThreshold = await sharp(fullEnhanced)
+      .threshold(140)
+      .png()
+      .toBuffer();
+    const resThreshold = await ocrWorker.recognize(fullThreshold);
+    if (debugOcr)
+      console.log(
+        "[KYC OCR Pass 3 - Full Blue Threshold]:\n",
+        resThreshold.data.text,
+      );
 
-  return parseNikFromText(resThreshold.data.text);
+    return parseNikFromText(resThreshold.data.text);
+  });
 }
 
-// Middleware cek X-API-Key
+// Middleware cek X-API-Key (fail-closed + timing-safe)
 function verifyApiKey(req, res, next) {
-  if (API_KEY && req.header("X-API-Key") !== API_KEY) {
+  if (!API_KEY) {
+    return res
+      .status(503)
+      .json({ success: false, message: "KYC API key is not configured." });
+  }
+
+  const provided = req.header("X-API-Key") || "";
+  const expectedBuf = Buffer.from(API_KEY);
+  const providedBuf = Buffer.from(provided);
+
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, providedBuf)
+  ) {
     return res
       .status(401)
       .json({ success: false, message: "Unauthorized API Key" });
@@ -335,15 +359,36 @@ app.post(
       });
     } catch (err) {
       console.error("[KYC] Error:", err);
-      return res.status(500).json({ success: false, message: err.message });
+      return res
+        .status(500)
+        .json({ success: false, message: "Internal KYC processing error." });
     }
   },
 );
 
+// Error handler untuk multer (ukuran file, field tidak valid, dll.) dan error Express lain
+app.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) {
+    const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    return res.status(status).json({
+      success: false,
+      message:
+        err.code === "LIMIT_FILE_SIZE"
+          ? "File size exceeds 10 MB limit."
+          : "Invalid upload payload.",
+    });
+  }
+
+  console.error("[KYC] Unhandled error:", err);
+  return res
+    .status(500)
+    .json({ success: false, message: "Internal KYC server error." });
+});
+
 initEngines()
   .then(() => {
     app.listen(PORT, "0.0.0.0", () => {
-      console.log(`[KYC] Listening on http://0.0.0:${PORT}`);
+      console.log(`[KYC] Listening on http://0.0.0.0:${PORT}`);
     });
   })
   .catch((err) => {
